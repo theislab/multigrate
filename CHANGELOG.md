@@ -8,6 +8,17 @@ and this project adheres to [Semantic Versioning][].
 [keep a changelog]: https://keepachangelog.com/en/1.0.0/
 [semantic versioning]: https://semver.org/spec/v2.0.0.html
 
+## [Unreleased]
+
+### Fixed
+
+- `MultiVAE.load` and `MultiVAE.load_query_data` no longer raise `TypeError` for models set up without categorical covariates.
+- `integrate_on` without categorical covariates, and unknown names in `ignore_covariates`, now raise a clear `ValueError`.
+
+### Changed
+
+- `MultiVAE.load_query_data(freeze=True)` now raises a `ValueError` if there is nothing to train, i.e. the query adds no new categories or the reference model conditions neither encoders nor decoders (and has no trainable `theta`). Previously, `train()` failed later with an unclear error.
+
 ## [1.0.1] - 2026-06-14
 
 ### Fixed

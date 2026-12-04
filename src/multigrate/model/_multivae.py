@@ -121,20 +121,22 @@ class MultiVAE(BaseModelClass, ArchesMixin):
         if kernel_type not in ["gaussian", "not gaussian", None]:
             raise ValueError('Kernel type has to be one of ["gaussian", "not gaussian", None]')
 
+        # both are empty if no covariates of that type were registered in setup_anndata
+        cat_cov_keys = self.adata_manager.registry["setup_args"]["categorical_covariate_keys"] or []
+        cont_cov_keys = self.adata_manager.get_state_registry(REGISTRY_KEYS.CONT_COVS_KEY).get("columns", [])
+
         if ignore_covariates is None:
             ignore_covariates = []
 
         else:
-            allowed = set(self.adata_manager.registry["setup_args"]["categorical_covariate_keys"]) | set(
-                self.adata_manager.get_state_registry(REGISTRY_KEYS.CONT_COVS_KEY).get("columns", [])
-            )
+            allowed = set(cat_cov_keys) | set(cont_cov_keys)
             unknown = [k for k in ignore_covariates if k not in allowed]
 
             if unknown:
                 raise ValueError(
                     f"Unknown covariate(s) in `ignore_covariates`: {unknown}. "
-                    f"Known categorical keys: {self.adata_manager.registry['setup_args']['categorical_covariate_keys']}; "
-                    f"known continuous keys: {self.adata_manager.get_state_registry(REGISTRY_KEYS.CONT_COVS_KEY)['columns']}."
+                    f"Known categorical keys: {list(cat_cov_keys)}; "
+                    f"known continuous keys: {list(cont_cov_keys)}."
                 )
 
         if (
@@ -172,11 +174,9 @@ class MultiVAE(BaseModelClass, ArchesMixin):
         self.num_groups = 1
         self.integrate_on_idx = None
         if integrate_on is not None:
-            if integrate_on not in self.adata_manager.registry["setup_args"]["categorical_covariate_keys"]:
+            if integrate_on not in cat_cov_keys:
                 raise ValueError(
-                    "Cannot integrate on {!r}, has to be one of the registered categorical covariates = {}".format(
-                        integrate_on, self.adata_manager.registry["setup_args"]["categorical_covariate_keys"]
-                    )
+                    f"Cannot integrate on {integrate_on!r}, has to be one of the registered categorical covariates = {cat_cov_keys}"
                 )
             elif integrate_on in ignore_covariates:
                 raise ValueError(
@@ -186,9 +186,7 @@ class MultiVAE(BaseModelClass, ArchesMixin):
                 self.num_groups = len(
                     self.adata_manager.get_state_registry(REGISTRY_KEYS.CAT_COVS_KEY)["mappings"][integrate_on]
                 )
-                self.integrate_on_idx = self.adata_manager.registry["setup_args"]["categorical_covariate_keys"].index(
-                    integrate_on
-                )
+                self.integrate_on_idx = cat_cov_keys.index(integrate_on)
 
         self.modality_lengths = adata.uns["modality_lengths"]
 
@@ -613,8 +611,10 @@ class MultiVAE(BaseModelClass, ArchesMixin):
             new_cat - old_cat
             for i, (old_cat, new_cat) in enumerate(
                 zip(
-                    reference_model.adata_manager.get_state_registry(REGISTRY_KEYS.CAT_COVS_KEY).n_cats_per_key,
-                    adata_manager.get_state_registry(REGISTRY_KEYS.CAT_COVS_KEY).n_cats_per_key,
+                    reference_model.adata_manager.get_state_registry(REGISTRY_KEYS.CAT_COVS_KEY).get(
+                        "n_cats_per_key", []
+                    ),
+                    adata_manager.get_state_registry(REGISTRY_KEYS.CAT_COVS_KEY).get("n_cats_per_key", []),
                     strict=False,
                 )
             )
@@ -646,14 +646,22 @@ class MultiVAE(BaseModelClass, ArchesMixin):
         if freeze is True:
             for _, par in model.module.named_parameters():
                 par.requires_grad = False
-            for i, embed in enumerate(model.module.cat_covariate_embeddings):
-                if num_of_cat_to_add[i] > 0:  # unfreeze the ones where categories were added
-                    embed.weight.requires_grad = True
+            # embeddings are only used if the encoders or decoders are conditioned on them
+            if model.module.condition_encoders or model.module.condition_decoders:
+                for i, embed in enumerate(model.module.cat_covariate_embeddings):
+                    if num_of_cat_to_add[i] > 0:  # unfreeze the ones where categories were added
+                        embed.weight.requires_grad = True
             if model.module.integrate_on_idx is not None and any(p.numel() > 0 for p in model.module.theta):
                 # Unfreeze theta parameters that have non-zero size (i.e., NB/ZINB losses)
                 for p in model.module.theta:
                     if p.numel() > 0:
                         p.requires_grad = True
+            if not any(p.requires_grad for p in model.module.parameters()):
+                raise ValueError(
+                    "Nothing to train with `freeze=True`: the query needs new categories in a registered categorical "
+                    "covariate and a reference model with `condition_encoders=True` or `condition_decoders=True`. "
+                    "Use `freeze=False` to train all weights."
+                )
 
         model.module.eval()
         model.is_trained_ = False
