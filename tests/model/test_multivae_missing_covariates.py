@@ -1,4 +1,6 @@
+import numpy as np
 import pytest
+import torch
 
 from multigrate.model._multivae import MultiVAE
 
@@ -56,8 +58,9 @@ def test_frozen_query_without_new_categories_raises_value_error(multivae_adata_2
     model = MultiVAE(adata)
     model.train(max_epochs=1, batch_size=8)
 
+    query_model = MultiVAE.load_query_data(multivae_adata_2mod.copy(), model)
     with pytest.raises(ValueError, match="Nothing to train"):
-        MultiVAE.load_query_data(multivae_adata_2mod.copy(), model)
+        query_model.train(max_epochs=1, batch_size=8)
 
 
 def test_frozen_query_without_conditioning_raises_value_error(multivae_adata_2mod):
@@ -67,8 +70,36 @@ def test_frozen_query_without_conditioning_raises_value_error(multivae_adata_2mo
 
     query = multivae_adata_2mod.copy()
     query.obs["batch"] = "b_new"
+    query_model = MultiVAE.load_query_data(query, model)
     with pytest.raises(ValueError, match="Nothing to train"):
-        MultiVAE.load_query_data(query, model)
+        query_model.train(max_epochs=1, batch_size=8)
+
+
+@pytest.mark.parametrize("cat_keys,cont_keys", COVARIATES)
+def test_frozen_query_without_new_categories_imputes_like_reference(
+    multivae_adata_2mod, assert_imputed, cat_keys, cont_keys
+):
+    adata = _setup(multivae_adata_2mod.copy(), cat_keys, cont_keys)
+    model = MultiVAE(adata)
+    model.train(max_epochs=1, batch_size=8)
+    torch.manual_seed(0)  # `impute` samples the latent, so both calls need the same noise
+    model.impute(adata, batch_size=8)
+
+    query = multivae_adata_2mod.copy()
+    query_model = MultiVAE.load_query_data(query, model)
+    assert query_model.is_trained_
+    torch.manual_seed(0)
+    query_model.impute(query, batch_size=8)
+    assert_imputed(query)
+    np.testing.assert_allclose(query.obsm["imputed_modality_1"], adata.obsm["imputed_modality_1"], rtol=1e-5, atol=1e-6)
+
+
+def test_frozen_query_of_untrained_reference_is_not_trained(multivae_adata_2mod):
+    adata = _setup(multivae_adata_2mod.copy(), ["batch"], None)
+    model = MultiVAE(adata)
+
+    query_model = MultiVAE.load_query_data(multivae_adata_2mod.copy(), model)
+    assert not query_model.is_trained_
 
 
 def test_frozen_query_with_new_category_trains(multivae_adata_2mod):
@@ -79,5 +110,6 @@ def test_frozen_query_with_new_category_trains(multivae_adata_2mod):
     query = multivae_adata_2mod.copy()
     query.obs["batch"] = "b_new"
     query_model = MultiVAE.load_query_data(query, model)
+    assert not query_model.is_trained_
     query_model.train(max_epochs=1, batch_size=8)
     assert query_model.is_trained

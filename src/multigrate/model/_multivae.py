@@ -403,6 +403,13 @@ class MultiVAE(BaseModelClass, ArchesMixin):
         -------
         Trainer object.
         """
+        if not any(p.requires_grad for p in self.module.parameters()):
+            raise ValueError(
+                "Nothing to train: all weights are frozen. A query from `load_query_data(..., freeze=True)` only has "
+                "trainable weights if it adds new categories to a registered categorical covariate and the reference "
+                "model has `condition_encoders=True` or `condition_decoders=True`. Use the query model as it is, or "
+                "load it with `freeze=False` to train all weights."
+            )
         if n_epochs_kl_warmup is None:
             n_epochs_kl_warmup = max(max_epochs // 3, 1)
         update_dict = {
@@ -565,7 +572,9 @@ class MultiVAE(BaseModelClass, ArchesMixin):
             The device to use. Can be a string ("auto", "cpu", "cuda"), an integer (GPU index),
             or "auto" to automatically select.
         freeze
-            Whether to freeze the encoders and decoders and only train the new weights.
+            Whether to freeze the encoders and decoders and only train the new weights. If nothing is left to train
+            (no new categories), the returned model uses the reference weights unchanged and is ready to use
+            without training; calling ``train()`` on it raises a ``ValueError``.
         ignore_covariates
             List of covariates to ignore. Needed for query-to-reference mapping. Default is `None`.
 
@@ -656,14 +665,14 @@ class MultiVAE(BaseModelClass, ArchesMixin):
                 for p in model.module.theta:
                     if p.numel() > 0:
                         p.requires_grad = True
-            if not any(p.requires_grad for p in model.module.parameters()):
-                raise ValueError(
-                    "Nothing to train with `freeze=True`: the query needs new categories in a registered categorical "
-                    "covariate and a reference model with `condition_encoders=True` or `condition_decoders=True`. "
-                    "Use `freeze=False` to train all weights."
-                )
 
         model.module.eval()
-        model.is_trained_ = False
+        # A frozen query without trainable weights (e.g. all its categories are already in the reference) uses the
+        # reference weights unchanged, so it can be used for imputation and latent representations right away.
+        model.is_trained_ = (
+            reference_model.is_trained_
+            and freeze is True
+            and not any(p.requires_grad for p in model.module.parameters())
+        )
 
         return model
