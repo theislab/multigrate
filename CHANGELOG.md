@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning][].
 
 ### Changed
 
-- `MultiVAE.load_query_data(freeze=True)` now raises a `ValueError` if there is nothing to train, i.e. the query adds no new categories or the reference model conditions neither encoders nor decoders (and has no trainable `theta`). Previously, `train()` failed later with an unclear error.
+- `MultiVAE.load_query_data(freeze=True)` without trainable weights (the query adds no new categories or the reference model conditions neither encoders nor decoders, and has no trainable `theta`) now returns a ready-to-use model with the reference weights. `train()` raises a clear `ValueError` ("Nothing to train") on it. Previously, `train()` failed with an unclear error.
 
 ## [1.0.1] - 2026-06-14
 
